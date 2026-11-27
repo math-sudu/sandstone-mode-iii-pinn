@@ -1,10 +1,9 @@
-"""Displacement-controlled neural solve of the existing condensed interface physics.
+"""Displacement-controlled neural solution of the condensed interface equations.
 
 The network represents both tangential jumps on every interface pair. A hard
 constraint fixes the load-conjugate displacement. Load is a differentiable
-readout of global equilibrium, not an independently fitted curve. Training uses
-equilibrium residuals only in the fixed-law pilot. No conventional solver or
-saved displacement/force solution is used as a training target.
+readout of global equilibrium. The fixed-law fit minimizes the equilibrium
+residuals at the prescribed loading coordinates.
 """
 from __future__ import annotations
 
@@ -49,7 +48,7 @@ class OperatorReader(pickle.Unpickler):
 
 
 class CohesiveLaw(nn.Module):
-    """Five admissible coordinates; fixed in the initial state-solver pilot."""
+    """Five constitutive parameters in admissible coordinates."""
 
     def __init__(self, values: dict, trainable: bool = False, cutoff_smoothing_fraction: float = 0.0):
         super().__init__()
@@ -297,8 +296,8 @@ def load_inputs(config, device):
     physics = InterfacePhysics(record).to(device)
     law = CohesiveLaw(values, cutoff_smoothing_fraction=config.get("cutoff_smoothing_fraction", 0.0)).to(device)
     provenance = {
-        "operator_path": str(operator_path), "operator_sha256": sha256(operator_path),
-        "law_path": str(law_path), "law_sha256": sha256(law_path), "law_values": values,
+        "operator_path": config["operator_path"], "operator_sha256": sha256(operator_path),
+        "law_path": config["law_path"], "law_sha256": sha256(law_path), "law_values": values,
         "use_of_historical_results": "Fixed constitutive coefficients only; no solution targets or comparisons.",
     }
     if config.get("fixed_family_checkpoint"):
@@ -384,7 +383,7 @@ def run(config_path: Path):
             if checkpoint["config"].get(key, default) != config.get(key, default):
                 raise ValueError(f"Checkpoint representation changed: {key}")
         network.load_initial_state(checkpoint["network"])
-        provenance["initial_checkpoint"] = str(checkpoint_path)
+        provenance["initial_checkpoint"] = config["initial_checkpoint"]
         provenance["initial_checkpoint_sha256"] = sha256(checkpoint_path)
         provenance["continuation"] = "Continue network weights with a fresh optimizer; not an exact optimizer resume."
     out.mkdir(parents=True, exist_ok=True)
@@ -451,7 +450,7 @@ def run(config_path: Path):
     train_result = evaluate(network, physics, law, control)
     peak = int(np.argmax(result["load_kN"]))
     interior_peak = 0 < peak < len(heldout) - 1
-    # This is a pilot residual target, not a certified solution-error bound.
+    # The tolerance applies to the normalized force residual.
     residual_pass = bool(result["force_relative"].max() < config["pilot_residual_target"])
     metrics = {
         "kind": "condensed_interface_pinn_fixed_law_pilot", "beta": config["beta"],

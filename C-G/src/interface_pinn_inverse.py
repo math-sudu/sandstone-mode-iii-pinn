@@ -30,7 +30,7 @@ def observations(config, physics):
                   and r["level_kind"] == "measured" and float(r["load_fraction"]) <= 0.98
                   and not frame_is_excluded(r["specimen_id"], r["frame"], exclusions)]
     if len(peaks) < 2 or (not gauges and not config.get("allow_peak_only", False)):
-        raise ValueError("This joint pilot needs identification-set peak replicates and valid gauges")
+        raise ValueError("Joint inversion requires identification-set peak replicates and valid gauges")
     fractions = sorted({float(r["load_fraction"]) for r in gauges} | {1.0})
     index = {q: i for i, q in enumerate(fractions)}
     peak_values = np.array([float(r["peak_force_kN"]) for r in peaks])
@@ -171,7 +171,7 @@ def build(config, recorded_observations=None):
     if recorded_observations is None:
         data = observations(config, physics)
     else:
-        # Replay the checkpoint's recorded objective, including historical runs.
+        # Replay the objective recorded in the checkpoint.
         data = copy.deepcopy(recorded_observations)
         for key, digest in data["source_hashes"].items():
             path = FRAME_EXCLUSIONS_PATH if key == "frame_exclusions_path" else (ROOT / config[key]).resolve()

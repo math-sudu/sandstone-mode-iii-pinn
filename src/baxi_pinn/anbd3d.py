@@ -1,47 +1,22 @@
-"""EXPERIMENTAL PROBE: 3D linear-elastic forward model of the true ANBD geometry.
+"""Three-dimensional linear elasticity of an axially notched Brazilian disc.
 
-Status
-------
-Feasibility probe for the method-rebuild decision (user-approved probe-first plan).
-Nothing here is wired into the identification pipeline yet. The probe arbitrates:
-  (P1) the geometry-factor backbone: recover Y_III(a/t) from an independent 3D FE
-       solve of the TRUE axial-notch geometry and compare against the source FE
-       values 1.185 / 1.582 / 2.079 (results/data/e1_inputs/notch_plane_geometry.json);
-  (P2) the SIF mix on the front: K_I*/K_III* (config ki_over_kiii = 0.3,
-       configs/identify.yaml line 35) and K_II smallness away from the corners
-       (Bahrami2022 R001/full.md line 69);
-  (P3) the DIC gauge forward map: the strip-gauge W-step across the notch trace on
-       the notched end face (dic_extract.py strip_gauge recipe: A/B strips
-       Yn in [1.5, 5] mm, |Xn - station| < 2 mm, CSD_W = mean W(A) - mean W(B)),
-       its sign pattern at +/- stations and its per-kN magnitude against the
-       measured elastic branch of csd_w_cod_curve.csv.
+The disc has radius R = 25 mm and thickness 2t = 25 mm. Two coplanar axial
+notches of depth a extend from opposite faces along y = 0. The intact ligament
+spans |z| < t - a, with its fronts parallel to x. Diametral compression acts
+at 10 degrees to the notch plane. The elastic model treats the notches as
+traction-free slits, following Bahrami et al. (2022).
 
-Geometry contract (verified against the sources)
-------------------------------------------------
-ANBD axially double-edge notched Brazilian disc (Bahrami2022, R001/full.md line 53:
-"two axial notches of length a ... yields a ligament of length 2l = 2t - 2a between
-the two notches"; F11/F12 specimen and setup figures; user-confirmed):
-  * disc radius R = 25 mm, total thickness 2t = 25 mm (faces at z = +/-t);
-  * each flat end face carries ONE notch slot along a full diameter; the two slots
-    are coplanar (same axial plane y = 0); each is cut axially to depth a;
-  * the uncut ligament is the central band |z| < t - a of the plane y = 0, spanning
-    the full chord in x; the two crack fronts are the lines z = +/-(t - a), y = 0;
-  * the disc is loaded in diametral compression, load line at alpha = 10 deg FROM
-    THE NOTCH PLANE (R001/full.md line 53: "The angle between the loading direction
-    and the notch plane, alpha"); contact azimuths +/-alpha from the +x axis;
-  * notch faces carry no contact (R001/full.md line 55: the initial saw gap is much
-    larger than the closing deformation), so the slit is traction-free; the sharp
-    zero-width slit idealisation matches the source SIF convention (collapsed
-    wedge-tip elements, R001/full.md line 55).
-This is NOT the geometry of forward_fullfield.py (radial rim notches in the disc
-plane); that module models a different specimen and is superseded by this probe.
+The model returns the stress intensity factors along each notch front and
+the mean displacement difference between strips on the observed end face.
+Each strip lies 1.5 to 5 mm from the notch trace and extends 2 mm to either
+side of its gauge station.
 
 Model reduction
 ---------------
 The problem is symmetric under z -> -z (coplanar twin notches, z-uniform load):
 u_x, u_y even, u_z odd. We mesh the half-thickness z in [0, t] with u_z = 0 on
-z = 0 and the FRONT notched face at z = t. Isotropic elasticity (E = 14.3 GPa,
-nu = 0.28 from the geometry JSON); TI bulk is a later sensitivity, not the probe.
+z = 0 and the notched face at z = t. The reference isotropic elastic constants
+are E = 14.3 GPa and nu = 0.28.
 
 Units: lengths mm, forces N (P given in kN is converted), stresses MPa,
 displacements mm, K in MPa*sqrt(m) at the API boundary (internally MPa*sqrt(mm)).
@@ -67,14 +42,13 @@ from .physics import Physics, load_physics
 
 MM_SQRT_TO_M_SQRT = math.sqrt(1e-3)  # MPa*sqrt(mm) -> MPa*sqrt(m)
 
-# DIC strip-gauge constants mirrored from dic_extract.py (do not drift)
+# Dimensions of the DIC strips on the notched face (mm) and minimum node count.
 GAUGE_YN_MIN = 1.5
 GAUGE_YN_MAX = 5.0
 GAUGE_DXN = 2.0
 GAUGE_MIN_PTS = 3
 
-# corner-refinement geometry (follow-up F2): two-level x refinement of the
-# near-plane rows inside rim bands, plus extra z-layers hugging the front
+# Refine near-plane rows along x at the rim and add z layers near the notch front.
 CORNER_X_BANDS = (5.0, 2.5)   # mm from the rim; each band halves the x spacing
 CORNER_Y_MAX = 3.7            # rows with y <= this get the x refinement
 CORNER_Z_EXTRA = (0.05, 0.025)  # extra |z - front| layers on both sides
@@ -279,8 +253,7 @@ def build_anbd_mesh(a_mm: float, R_mm: float = 25.0, t_mm: float = 12.5,
     scale < 1 refines (both the 2D cloud and the z-ladder), > 1 coarsens.
     split_ligament=True additionally splits the LIGAMENT plane nodes (y=0,
     z <= t-a, front line included) into duplicate pairs so a cohesive interface
-    can carry displacement jumps there; the default False keeps the bonded
-    (probe / LEFM-null) mesh bit-identical to the original behaviour.
+    can carry displacement jumps. With split_ligament=False the ligament stays bonded.
 
     kerf_w_mm replaces the sharp zero-width slit by a FINITE saw slot of that
     width: the walls y = +/-kerf_w_mm/2 are exact node rows, every tet whose
@@ -289,8 +262,7 @@ def build_anbd_mesh(a_mm: float, R_mm: float = 25.0, t_mm: float = 12.5,
     below z = t-a is unchanged, so kerf and sharp meshes share the same
     interface discretisation). corner_refine adds two-level x refinement of
     the near-plane rows in the rim bands plus extra front z-layers (the
-    crack-front corner zones at x = +/-R). Both default to the original
-    bit-identical behaviour.
+    crack-front corner zones at x = +/-R).
     """
     keep_rows = (0.5 * kerf_w_mm,) if kerf_w_mm else ()
     P2, T2 = _tri_upper_mirrored(R_mm, scale, keep_rows=keep_rows,
@@ -398,7 +370,7 @@ def build_anbd_mesh(a_mm: float, R_mm: float = 25.0, t_mm: float = 12.5,
 
 
 # ------------------------------------------------------------------------------------
-# Diametral load assembly (shared by the probe model and the cohesive solver)
+# Diametral load assembly for the elastic and cohesive models
 # ------------------------------------------------------------------------------------
 
 
@@ -461,13 +433,13 @@ def assemble_diametral_load(md: AnbdMesh, basis: Basis, alpha_deg: float,
 
 
 # ------------------------------------------------------------------------------------
-# Forward model: assembly, load, solve, and the probe observables
+# Elastic solution and displacement, stress and fracture readouts
 # ------------------------------------------------------------------------------------
 
 
 @dataclass
 class LinearSolution:
-    """Unit-load (P_total = 1 kN) linear solution and derived probe observables."""
+    """Linear solution under a total load of 1 kN and its fracture and gauge readouts."""
     u: np.ndarray                 # (ndof,) displacements (mm) at P = 1 kN total
     P_kN: float
     gauge: Dict[str, Dict[str, float]]
@@ -552,12 +524,12 @@ class Anbd3D:
     # -- observables -----------------------------------------------------------------
 
     def gauge_step(self, u: np.ndarray, station_mm: float) -> Dict[str, float]:
-        """The dic_extract strip gauge on the notched face z = t (model side).
+        """Displacement difference between the two strips on the notched face at z = t.
 
         A strip: y in (1.5, 5); B strip: y in (-5, -1.5); |x - station| < 2 mm;
         CSD_W = mean u_z(A) - mean u_z(B)   [mm -> reported um]
         COD   = mean u_y(A) - mean u_y(B)   [um]
-        Face nodes only (z == t). Mirrors dic_extract.strip_gauge.
+        Only nodes on the observed face are used.
         """
         p = self.md.mesh.p
         nd = self.basis.nodal_dofs
@@ -578,7 +550,7 @@ class Anbd3D:
         return out
 
     def w_antisym_index(self, u: np.ndarray, station_mm: float, nbin: int = 4) -> float:
-        """Model-side emulation of dic_extract.w_antisymmetry on the face band."""
+        """Antisymmetric component of the face-normal displacement along the gauge band."""
         p = self.md.mesh.p
         nd = self.basis.nodal_dofs
         face = np.abs(p[2] - self.t) < 1e-9
@@ -613,8 +585,8 @@ class Anbd3D:
         jump_x(r) = (4 K_III / G) sqrt(r / 2pi); plane-strain modes:
         jump_y = (8 K_I / E') sqrt(r/2pi), jump_z = (8 K_II / E') sqrt(r/2pi),
         E' = E/(1-nu^2). Least-squares fit of jump = C sqrt(r) per x-bin. Signs:
-        K_I < 0 reports interpenetration of the closed slit (no-contact model),
-        matching the source convention (R001/full.md line 69). K in MPa*sqrt(m).
+        Negative K_I denotes interpenetration of the traction-free slit faces in
+        the elastic solution. Values are reported in MPa*sqrt(m).
         """
         c = self.t - self.a
         nd = self.basis.nodal_dofs
@@ -748,11 +720,10 @@ def selftest_patch(E: float = 14300.0, nu: float = 0.28) -> Dict[str, float]:
 
 
 def selftest_brazilian_center(scale: float = 1.6) -> Dict[str, float]:
-    """Un-notched disc under the probe load: centre splitting stress vs 2D value.
+    """Compare centre splitting stress under diametral compression with the 2D solution.
 
     2D Brazilian: sigma_tension(centre) = P/(pi R B) transverse to the load line,
-    sigma_compression(centre) = -3 P/(pi R B) along it (B = full thickness). The 3D
-    mid-plane values deviate by some percent; the probe gate is order/sign fidelity.
+    sigma_compression(centre) = -3 P/(pi R B) along it (B = full thickness).
     """
     model = Anbd3D(a_mm=0.0, scale=scale)
     u = model.solve(P_kN=1.0)
@@ -856,13 +827,12 @@ def selftest_prescribed_K(K0: float = 2.0, a_mm: float = 6.0, scale: float = 1.0
 
 
 def benchmark_bahrami_table1(scale: float = 1.0, nu: float = 0.25) -> Dict[str, float]:
-    """Independent published benchmark: Bahrami2022 Table 1 row (R001/full.md line 76).
+    """Compare the Bedretto granite solution with Table 1 of Bahrami et al. (2022).
 
-    Geometry R = 42 mm, half-thickness t = 30 mm (their '2t = 60 mm' cores, line 88),
-    a/t = 0.3, alpha = 10 deg, Bedretto granite E = 75 GPa (line 86; nu unreported
-    there, 0.25 assumed -- K* is only weakly nu-dependent, run_probe adds +/-0.05).
-    Published: K_I* avg = -0.01, K_III* avg = 1.70, K_III* max = 2.76, K_II/K_III
-    avg = 0.13; normalization Eq.(2) line 63: K* = K * 2 pi R t / (F sqrt(pi a)).
+    R = 42 mm, half-thickness t = 30 mm, a/t = 0.3, alpha = 10 degrees and
+    E = 75 GPa. Poisson's ratio is assumed to be 0.25. The reported averages
+    are K_I* = -0.01, K_III* = 1.70 and K_II/K_III = 0.13, with maximum
+    K_III* = 2.76. The normalization is K* = K * 2 pi R t / (F sqrt(pi a)).
     """
     R, t = 42.0, 30.0
     a = 0.3 * t

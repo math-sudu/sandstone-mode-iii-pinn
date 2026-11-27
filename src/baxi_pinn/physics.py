@@ -1,26 +1,23 @@
-"""Verified physics constants + the LEFM Mode-III SIF map for the ANBD geometry.
+"""Elastic constants, fracture units and stress intensity factors for the ANBD tests.
 
-All values are read from results/data/e1_inputs/notch_plane_geometry.json (ground truth)
-and the locked claim contract. Nothing here is fitted; these are fixed by the experiment.
+The specimen dimensions, material constants and reference geometry factors
+are read from results/data/e1_inputs/notch_plane_geometry.json.
 
-Unit convention (documented, used consistently everywhere)
-----------------------------------------------------------
+Units
+-----
 - Force  P : kN
 - Length   : mm internally for geometry (R, t, a); converted to m only inside the SIF.
 - Stress / traction tau_III : MPa  (1 kN / mm^2 = 1000 MPa, handled explicitly below)
-- Slip / separation delta_III : mm  (matches DIC CSD_W after um->mm)
+- Slip / separation delta_III : mm
 - SIF K_III : MPa*sqrt(m)
 - Shear modulus G : MPa  (= GPa * 1000)
 - Cohesive energy G_IIIc : MPa*mm = kJ/m^2
 
-SIF (Bahrami 2022 ANBD form, verified in the geometry JSON eq:sif_anbd):
+Stress intensity factor for the ANBD geometry (Bahrami et al., 2022):
     K_III = P / (R * sqrt(2*pi*t)) * Y_III(a/t)
-With P in kN, R and t in m, the prefactor P/(R*sqrt(2*pi*t)) has units
-kN/m^2 = kPa*... -> to land in MPa*sqrt(m) we use: K [MPa*sqrt(m)] =
-    1e-3 * P[kN] / (R[m]*sqrt(2*pi*t[m])) * Y_III ,  (1e-3 converts kPa*sqrt(m)->MPa*sqrt(m)).
-This reproduces the source kiiic_results.csv scale (verified numerically in physics tests).
+For P in kN and R, t in m, multiply by 1e-3 to obtain MPa*sqrt(m).
 
-Friction correction (K3 target, eq:kiiic_friction):
+Friction correction used in the reference toughness estimate:
     K_IIIc_hat = K_IIIc * (1 - mu * |K_I*/K_III*|)
 """
 from __future__ import annotations

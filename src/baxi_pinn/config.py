@@ -13,8 +13,7 @@ import yaml
 
 
 def project_root() -> Path:
-    """Absolute project root (.../baxi-cohesive), independent of cwd."""
-    # src/baxi_pinn/config.py -> parents[2] == project root
+    """Return the package root independently of the current working directory."""
     return Path(__file__).resolve().parents[2]
 
 
@@ -32,13 +31,12 @@ def load_config(path: str | os.PathLike) -> Dict[str, Any]:
 
 
 def set_seed(seed: int) -> None:
-    """Make the run reproducible to the float tolerances the acceptance asks for."""
+    """Set the random seeds and deterministic backend options for training."""
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
     torch.use_deterministic_algorithms(True, warn_only=True)
-    # CPU-only smoke does not need the cudnn flags, but set them for the cuda path.
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
     os.environ.setdefault("PYTHONHASHSEED", str(seed))

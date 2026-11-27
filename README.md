@@ -52,10 +52,13 @@ double precision and seed 17. The recorded training machine had a 32 GB GPU.
 Operator assembly runs on the CPU. Existing output directories are preserved;
 use a fresh extraction to start another complete calculation.
 
-This package runs the current implementation from experimental inputs.
+This package runs the baseline implementation from experimental inputs.
 Recomputing operators and retraining are necessary because the saved solutions
 are omitted. Numerical trajectories can differ from those of the original
 runs, including the earlier 45-degree reference convention.
+To replay a saved checkpoint, use the input files from the version that
+created it. Replay checks the recorded file hashes, including those of the
+specimen split and frame exclusions.
 
 After training, the selected results are in:
 

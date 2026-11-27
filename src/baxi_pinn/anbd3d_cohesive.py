@@ -1,13 +1,10 @@
-"""Cohesive Mode-III interface solver on the condensed 3D true-geometry operators.
+"""Condensed tangential cohesive-interface solver for an axially notched disc.
 
-Method core of the rebuilt identification (user-approved M1-M4 plan). The bulk is
-the probe-verified 3D elastic ANBD model (anbd3d.py; verification chain in
-results/runs/anbd3d_probe/probe.json); the nonlinearity lives ONLY on the ligament
-interface, condensed to an exact dense influence system so a forward solve costs
-milliseconds and the identification/bootstrap loops stay cheap.
+The three-dimensional elastic bulk is eliminated once for each notch geometry.
+Nonlinear equilibrium is then solved on the remaining ligament slip coordinates.
 
-Formulation (exact, no soft constraints)
-----------------------------------------
+Formulation
+-----------
 Split-ligament mesh: the plane y = 0 carries duplicate node pairs. Bulk stiffness
 K_b (two half-bodies) is regularised by a REFERENCE interface stiffness into
     K_ref = K_b + B^T D_ref B,      D_ref = diag(k_n A_p on the normal comp,
@@ -21,14 +18,10 @@ and the condensed unknown is the tangential jump vector d = B_t u:
     d = P g_t + C_tt (k_t A d - t_t(d)),      C_tt = B_t K_ref^{-1} B_t^T,
     gauge = P g_w + W (k_t A d - t_t(d)),     W = G_row K_ref^{-1} B_t^T.
 
-Newton with an analytic tangent and a backtracking line search. The cohesive law
-is the paper's single-peak effective slip-weakening form (Eq.(5)), colinear with
-the tangential slip: t_t = A tau(|d|) d/|d|.
-
-Normal behaviour: the ligament stays CLOSED (coplanar shear failure, source C1;
-front-averaged K_I ~ 0 at alpha = 10 deg per the probe and Bahrami2022 Table 1),
-enforced by the stiff normal penalty k_n. sigma_n on the interface is recovered
-post hoc for the (pre-declared) sigma_n-coupled friction escalation variant.
+Newton iteration uses an analytic tangent and a backtracking line search. The
+tangential force is parallel to the local slip: t_t = A tau(|d|) d/|d|.
+A linear normal penalty acts in both opening and closure. The optional
+frictional law uses the compressive part of the recovered normal traction.
 
 Peak load: under load control the specimen fails at the limit point of the
 P -> equilibrium family. The solver scans P upward with warm starts (tracking the
@@ -37,11 +30,9 @@ stable rising branch), brackets the first non-convergence/turnover, and bisects.
 Units: mm, N internally at the interface (tractions MPa x areas mm^2); P in kN at
 the API. Gauge values in um. Deterministic; no RNG.
 
-Physics gates (run via --gates):
-  R0 bonded limit: a near-rigid law reproduces the bonded probe gauge response;
-  R1 LEFM limit: a brittle law fails at K_max(P_peak) ~ sqrt(2 G G_c), and
-     P_peak(a) ratios follow the inverse K-per-kN ratios across notch depths;
-  R2 net-section limit: a plateau law fails at P ~ 4 R (t-a) tau_p / cos(alpha).
+The --gates option compares the bonded gauge response, brittle-fracture limit
+K_max(P_peak) ~ sqrt(2 G G_c), and net-section limit
+P ~ 4 R (t-a) tau_p / cos(alpha) for constant shear resistance.
 """
 from __future__ import annotations
 
@@ -72,8 +63,7 @@ K_TANG_REF_MPA_MM = 6.0e3  # reference tangential stiffness (conditioning only; 
 
 
 # ------------------------------------------------------------------------------------
-# Cohesive law (paper Eq.(5); adapted from forward_fullfield.LawIII, which is retired
-# with its wrong-geometry module -- the law itself is geometry-free)
+# Tangential cohesive law
 # ------------------------------------------------------------------------------------
 
 
@@ -169,16 +159,11 @@ class InterfaceOperators:
     cod_g: Dict[str, float]
     cod_W: Dict[str, np.ndarray]
     checks: Dict[str, float]
-    # sigma_n recovery rows (build with sigma_n_rows=True; follow-up F3). None by
-    # default and absent from pre-F3 pickles -- consume via getattr(ops, "g_n", None).
+    # Optional normal-jump recovery rows for computing normal traction.
     g_n: Optional[np.ndarray] = None      # (n_p,) normal jump per kN (ref system)
     C_nt: Optional[np.ndarray] = None     # (n_p, 2 n_p) normal-jump influence [mm/N]
     k_n_used: Optional[float] = None      # normal penalty the build used [MPa/mm]
-    # dense end-face W readout rows (build with surface_rows=True; S0.2 field
-    # channel). Same influence-row construction as gauge_W, evaluated at every
-    # node of the notched end face z = t: W(node) = P surf_g + surf_W q, in mm
-    # (x1000 for um), with q = D_ref,t d - t_t(d) as in _pack. None by default
-    # and absent from pre-S0.2 pickles -- consume via getattr(ops, "surf_W", None).
+    # Optional end-face readout, in mm: W = P surf_g + surf_W (D_ref,t d - t_t).
     surf_xy: Optional[np.ndarray] = None  # (n_s, 2) face-node (x, y) [mm]
     surf_g: Optional[np.ndarray] = None   # (n_s,) face u_z per kN (ref system)
     surf_W: Optional[np.ndarray] = None   # (n_s, 2 n_p) correction rows [mm/N]
@@ -198,28 +183,18 @@ def build_interface_operators(a_mm: float, scale: float = 1.0,
                               station_map: Optional[Dict[str, float]] = None,
                               surface_rows: bool = False
                               ) -> InterfaceOperators:
-    """C_ijkl (3,3,3,3), when given, replaces the isotropic bulk stiffness
-    (TI sensitivity, follow-up F1); everything downstream is unchanged.
-    mesh_kwargs (kerf_w_mm, corner_refine; follow-up F2) passes through to
-    build_anbd_mesh -- the kerf variant carves a real slot so no slit split
-    exists, while the ligament interface discretisation is shared with the
-    sharp mesh. sigma_n_rows=True additionally stores the normal-jump
-    recovery rows g_n and C_nt (projections of the SAME backsolve columns,
-    so sigma_n = k_n * (P g_n + C_nt q_t) is exact for the condensed state;
-    follow-up F3 sigma_n-coupled friction); the default False leaves the
-    operators bit-identical to the committed identification's.
-    station_map {label: signed x-position mm}, when given, replaces the
-    nominal `stations` tuple: the gauge rows are keyed by the dict labels
-    (e.g. specimen ids) and evaluated at the dict positions, so distinct
-    sub-0.1 mm stations do not collide under the "%+.1f" nominal labelling
-    (per-specimen ext_xn_mm gauges, Phase 0.7 R4). station_map=None keeps the
-    committed +/-15.7 mm labelled behaviour bit-identical.
-    surface_rows=True additionally stores the dense end-face W readout rows
-    surf_xy/surf_g/surf_W (u_z of every node on the notched face z = t,
-    projections of the SAME per-kN solve and backsolve columns the gauge rows
-    are built from, so a strip average of the dense readout reproduces the
-    gauge rows exactly; S0.2 full-field channel); the default False leaves
-    the operators bit-identical to the committed identification's."""
+    """Build the elastic and gauge operators for one notch depth.
+
+    C_ijkl optionally supplies a 3D bulk stiffness tensor in specimen
+    coordinates. mesh_kwargs passes the slot width and mesh refinement
+    options to build_anbd_mesh. With sigma_n_rows, g_n and C_nt recover the
+    normal jump and hence the normal traction at each interface node.
+
+    station_map assigns a signed x coordinate (mm) to each named gauge.
+    Otherwise the gauges are labelled by their nominal positions. With
+    surface_rows, surf_g and surf_W give the face-normal displacement at
+    every node of the notched face, using the same elastic solution as
+    the strip gauges."""
     ph = physics if physics is not None else load_physics()
     md = build_anbd_mesh(a_mm, ph.R_mm, ph.t_mm, scale=scale, split_ligament=True,
                         **(mesh_kwargs or {}))
@@ -274,9 +249,7 @@ def build_interface_operators(a_mm: float, scale: float = 1.0,
     g_t = B_t @ u_f
     g_n = (By @ u_f) if sigma_n_rows else None
 
-    # dense end-face W readout node set (opt-in, S0.2 field channel): u_z at
-    # every node of the notched face z = t -- the same face the strip gauges
-    # live on -- read from the same per-kN solve / backsolve columns below
+    # End-face nodes for the optional full-field displacement readout.
     if surface_rows:
         surf_nodes = np.where(np.abs(p[2] - md.t_mm) < 1e-9)[0]
         surf_dofs = nd[2, surf_nodes]
@@ -285,10 +258,7 @@ def build_interface_operators(a_mm: float, scale: float = 1.0,
     else:
         surf_dofs = surf_xy = surf_g_v = None
 
-    # gauge rows (CSD_W on u_z, COD on u_y). Default: the nominal +/-15.7 mm
-    # stations labelled "%+.1f" (bit-identical to the committed identification).
-    # A station_map {label: signed x mm} places each gauge at its own recorded
-    # position under a collision-free label (per-specimen ext_xn_mm, R4).
+    # Use specimen-specific gauge labels when available, otherwise nominal positions.
     station_items = (list(station_map.items()) if station_map is not None
                      else [(f"{s:+.1f}", float(s)) for s in stations])
     g_rows_csd = {k: _gauge_row(md, basis, xn, comp=2) for k, xn in station_items}
@@ -390,7 +360,7 @@ class CohesiveInterfaceSolver:
         # floor on the LAW's own stiffness scale (tau_p/delta_c): large enough to
         # de-singularise the relative-rigid-slide modes (with the step cap doing
         # the heavy lifting), small enough not to distort Newton directions for
-        # soft interfaces (a k_ref-scaled floor broke the net-section gate)
+        # Scale the floor to the cohesive tangent for soft interfaces.
         floor = self.tangent_floor_frac * self.law.tau_p / self.law.delta_c
         Txx = A * np.maximum(sec + c * ex * ex, floor)
         Tzz = A * np.maximum(sec + c * ez * ez, floor)
@@ -534,7 +504,7 @@ class CohesiveInterfaceSolver:
 
 
 # ------------------------------------------------------------------------------------
-# sigma_n-coupled friction variant (follow-up F3, Phase 0.7 R3)
+# Friction law with coupling to the compressive normal traction
 # ------------------------------------------------------------------------------------
 
 
@@ -587,7 +557,7 @@ class FrictionAugmentedLaw:
 
 
 class SigmaNCoupledSolver(CohesiveInterfaceSolver):
-    """F3 escalation variant: tau(delta) = c(delta) + mu * p_n(x, z; P, a) * m(delta).
+    """Shear traction tau(delta) = c(delta) + mu * p_n(x, z; P, a) * m(delta).
 
     sigma_n is recovered from the SAME condensed elastic state as the tangential
     system (the normal-penalty jump traction):
@@ -756,7 +726,7 @@ class SigmaNCoupledSolver(CohesiveInterfaceSolver):
 
 
 def run_gates(scale: float = 1.0, verbose: bool = True) -> Dict[str, Dict]:
-    """R0 bonded / R1 LEFM / R2 net-section gates on the a=6 (and R1: all-depth) ops."""
+    """Compare the bonded, brittle-fracture and net-section limits."""
     import json as _json
     from pathlib import Path as _Path
     from .config import project_root as _root
@@ -765,7 +735,7 @@ def run_gates(scale: float = 1.0, verbose: bool = True) -> Dict[str, Dict]:
     out: Dict[str, Dict] = {}
     ops6 = build_interface_operators(6.0, scale=scale)
 
-    # R0: near-rigid law -> bonded-probe gauge response
+    # Near-rigid interface response compared with a bonded ligament.
     rigid = LawIII(tau_p=200.0, delta_0=2e-4, delta_c=4e-4, p_r=1.0, p_s=1.0)
     sol = CohesiveInterfaceSolver(ops6, rigid).solve(1.0)
     probe_path = _Path(_root()) / "results/runs/anbd3d_probe/probe.json"
@@ -780,7 +750,7 @@ def run_gates(scale: float = 1.0, verbose: bool = True) -> Dict[str, Dict]:
         "converged": sol.converged,
     }
 
-    # R2: plateau law -> net-section limit  P = 4 R (t-a) tau_p / cos(alpha)
+    # For a traction plateau, P = 4 R (t-a) tau_p / cos(alpha).
     tau_ns = 5.0
     plateau = LawIII(tau_p=tau_ns, delta_0=0.5, delta_c=50.0, p_r=1.0, p_s=1.0)
     pk = CohesiveInterfaceSolver(ops6, plateau).peak_load(P_lo=0.2, P_hi=8.0, n_scan=40)
@@ -791,7 +761,7 @@ def run_gates(scale: float = 1.0, verbose: bool = True) -> Dict[str, Dict]:
                              "ratio": pk.get("P_peak_kN", float("nan")) / P_ns,
                              "found": pk.get("found")}
 
-    # R1: brittle law -> LEFM limit across all three depths. delta_c chosen so the
+    # Brittle-fracture limit across the three depths. delta_c is chosen so the
     # cohesive length G*Gc/tau_p^2 ~ 0.4 mm stays resolvable by the near-front
     # interface spacing (~0.1-0.5 mm) while remaining << the ligament (4.5-8.5 mm).
     brittle = LawIII(tau_p=30.0, delta_0=2e-3, delta_c=4e-3, p_r=1.0, p_s=1.0)

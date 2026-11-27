@@ -1,15 +1,9 @@
-"""Transversely isotropic bulk elasticity for the 3D true-geometry ANBD model.
+"""Transversely isotropic bulk elasticity for the three-dimensional ANBD model.
 
-Follow-up F1 (TI-3D bulk sensitivity, beta-0 overshoot attribution part 1).
-Supplies the anisotropic stiffness tensor and the matching skfem bilinear form
-consumed by anbd3d_cohesive.build_interface_operators(C_ijkl=...).
-
-Material family (the shear-ratio sweep of the retired ti_yiii DESIGN, ported to
-a proper 3D TI tensor)
-----------------------------------------------------------------------------
-The old 2D study varied ONLY the two anti-plane shear moduli with the baseline
-convention G_perp = G (isotropic value) and G_par = rho * G. The minimal proper
-TI completion keeps every normal-stiffness component at its isotropic value:
+The stiffness tensor and scikit-fem bilinear form are used by
+anbd3d_cohesive.build_interface_operators. The transverse shear modulus
+G_perp is fixed at the reference isotropic value G, and the in-plane shear
+modulus is G_par = rho * G. The remaining components are specified below.
 
   local frame (symmetry axis m = e3):
     C44 = C55 = G_perp            (shear on planes containing m)
@@ -26,27 +20,18 @@ rotation code needed):
            + beta p_ij p_kl,
   lam' = lam + G_perp - G_par,   alpha = beta = G_par - G_perp.
 
-At rho = 1 every correction coefficient is exactly 0.0 and lam' = lam, so the
-constructor returns an array BIT-IDENTICAL to the isotropic tensor built by the
-same routine -- the rho = 1 reduction of the assembled operators is then exact
-by construction (verified by selftests below).
+At rho = 1 the tensor reduces to isotropic elasticity.
 
 Derived effective shear moduli (analytic, used by the axis self-check):
   C_1313(m) = G_par + (G_perp - G_par) * m_z^2     [slip x, gradient z]
   C_1212(m) = G_par + (G_perp - G_par) * m_y^2     [slip x, gradient y]
   C_1213(m) = (G_perp - G_par) * m_y * m_z         [cross coupling, beta 45]
 
-Bedding-normal mapping (crack frame of the retired ti_yiii study, ported to the
-3D mesh frame: old x = ligament/core axis -> new z; old y = notch-plane normal
--> new y; old z = crack front / notch diameter -> new x):
-
-  m(beta) = (0, cos(beta), sin(beta)):  beta 0 -> m || y (bedding || notch
-  plane), beta 90 -> m || z (core axis), beta 45 -> 45 deg in the (y, z) plane.
-
-Physical-limit axis check (catches a G_par/G_perp axis swap that rho = 1
-cannot): at beta 0 the (x, z) shear plane lies IN the bedding -> C_1313 must be
-G_par; at beta 90 the (x, z) plane contains the bedding normal -> C_1313 must
-be G_perp.
+The optional orientation example rotates the symmetry axis in the y-z plane,
+m(beta) = (0, cos(beta), sin(beta)). In this example C_1313 equals G_par
+at 0 degrees and G_perp at 90 degrees. The baseline disc fits use isotropic
+elasticity. For an anisotropic specimen, pass its measured symmetry axis
+in mesh coordinates to ti_tensor.
 """
 from __future__ import annotations
 
@@ -60,7 +45,7 @@ from skfem.helpers import ddot, sym_grad
 
 
 def bedding_normal(beta_deg: float) -> np.ndarray:
-    """Unit bedding normal in the 3D mesh frame: m(beta) = (0, cos b, sin b)."""
+    """Return the unit symmetry axis for the optional y-z rotation example."""
     b = math.radians(beta_deg)
     return np.array([0.0, math.cos(b), math.sin(b)])
 
