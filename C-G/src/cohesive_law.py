@@ -1,11 +1,9 @@
-"""Eq. (cohesive_law) of the manuscript: single-peak traction-separation form.
+"""Single-peak tangential traction-slip envelope.
 
 tau = tau_p r^{p_r} e^{p_r(1-r)} on the rising branch (r = delta/delta_0),
 tau = tau_p q^{p_s} e^{p_s(1-q)} on the softening branch
 (q = (delta_c-delta)/(delta_c-delta_0)), zero traction beyond delta_c.
 
-Shared by the figure scripts that reconstruct law curves from committed
-parameter sets (make_f3_twin_recovery.py, make_f4_identified_laws.py).
 """
 from __future__ import annotations
 
