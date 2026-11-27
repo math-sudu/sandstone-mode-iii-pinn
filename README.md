@@ -31,7 +31,7 @@ model-input package.
 
 ## Check and run
 
-Use Python 3.13. From the repository root (or the extracted `CG_Data_Code/` directory):
+Use Python 3.13. Run these commands in the directory containing `reproduce.py`.
 
 ```console
 python verify_release.py
